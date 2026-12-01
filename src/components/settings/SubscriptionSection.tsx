@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
   Pressable,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
@@ -15,6 +16,8 @@ import {
   createBillingPortalSession,
   createSubscriptionCheckout,
   getSubscriptionOverview,
+  resendCheckoutVerification,
+  startCheckoutVerification,
   type SubscriptionFeatureMeter,
   type SubscriptionOverview,
   type SubscriptionPlan,
@@ -245,10 +248,23 @@ export function SubscriptionSection() {
     "monthly",
   );
   const [selectedPlanKey, setSelectedPlanKey] = useState<string>("enhanced");
+  const [verifyEmail, setVerifyEmail] = useState<string | null>(null);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [resendIn, setResendIn] = useState(0);
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
+    setVerifyEmail(null);
+    setVerifyCode("");
   }, []);
+
+  useEffect(() => {
+    if (!verifyEmail) return;
+    const timer = setInterval(() => {
+      setResendIn((current) => (current > 0 ? current - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [verifyEmail]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -282,6 +298,8 @@ export function SubscriptionSection() {
       void load();
       return () => {
         setPickerOpen(false);
+        setVerifyEmail(null);
+        setVerifyCode("");
       };
     }, [load]),
   );
@@ -315,7 +333,7 @@ export function SubscriptionSection() {
     await Linking.openURL(url);
   };
 
-  const onCheckout = async () => {
+  const onSendVerification = async () => {
     if (!overview?.can_manage_billing) {
       toast.error("Only the account holder can change the plan.");
       return;
@@ -326,11 +344,58 @@ export function SubscriptionSection() {
       );
       return;
     }
+    setBusy(true);
+    const res = await startCheckoutVerification();
+    setBusy(false);
+    if (res.error || !res.data) {
+      toast.error(res.error || "Could not send the verification email.");
+      return;
+    }
+    setVerifyCode("");
+    setVerifyEmail(res.data.email);
+    setResendIn(res.data.resend_after_seconds ?? 0);
+    if (res.data.delivery === "logged") {
+      toast.info("The code was written to the server log.");
+    } else if (res.data.sent) {
+      toast.success(`Code sent to ${res.data.email}`);
+    } else if (res.data.delivery === "cooldown") {
+      toast.info(`A code was already sent to ${res.data.email}`);
+    } else {
+      toast.error("Could not email the code. Try resend.");
+    }
+  };
+
+  const onResendVerification = async () => {
+    if (busy || resendIn > 0) return;
+    setBusy(true);
+    const res = await resendCheckoutVerification();
+    setBusy(false);
+    if (res.error || !res.data) {
+      toast.error(res.error || "Could not resend the code.");
+      return;
+    }
+    setResendIn(res.data.resend_after_seconds ?? 0);
+    if (res.data.delivery === "logged") {
+      toast.info("The new code was written to the server log.");
+    } else if (res.data.sent) {
+      toast.success("A new code is on its way.");
+    } else if (res.data.delivery !== "cooldown") {
+      toast.error("Could not email the code. Try again in a moment.");
+    }
+  };
+
+  const onCheckout = async () => {
+    const code = verifyCode.replace(/\D/g, "");
+    if (code.length < 4) {
+      toast.error("Enter the 4-digit verification code.");
+      return;
+    }
     const planKey = selectedPlan?.plan_key || selectedPlanKey;
     setBusy(true);
     const res = await createSubscriptionCheckout({
       plan_key: planKey,
       billing_interval: billingInterval,
+      verification_code: code,
     });
     setBusy(false);
     if (res.error || !res.data?.checkout_url) {
@@ -484,99 +549,161 @@ export function SubscriptionSection() {
           }}
         >
           <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
-            Choose a plan
+            {verifyEmail ? "Verify your email" : "Choose a plan"}
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-            Tap a plan to see full feature limits. Switch Monthly / Annual to
-            update pricing. Tap outside to close.
+            {verifyEmail
+              ? `Enter the 4-digit code sent to ${verifyEmail} before payment opens.`
+              : "Tap a plan to see full feature limits. Switch Monthly / Annual to update pricing. Tap outside to close."}
           </Text>
 
-          <View
-            style={{
-              flexDirection: "row",
-              backgroundColor: colors.bgSurface,
-              borderRadius: 999,
-              padding: 4,
-              gap: 4,
-            }}
-          >
-            {(["monthly", "annual"] as const).map((interval) => (
-              <Pressable
-                key={interval}
-                onPress={() => setBillingInterval(interval)}
-                style={{
-                  flex: 1,
-                  borderRadius: 999,
-                  paddingVertical: 8,
-                  alignItems: "center",
-                  backgroundColor:
-                    billingInterval === interval ? colors.accent : "transparent",
-                }}
-              >
-                <Text
-                  style={{
-                    color:
-                      billingInterval === interval ? "#fff" : colors.textMuted,
-                    fontWeight: "700",
-                    fontSize: 13,
-                    textTransform: "capitalize",
-                  }}
-                >
-                  {interval}
-                  {interval === "annual" ? " (save ~16%)" : ""}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
-          <View style={{ gap: 8 }}>
-            {paidPlans.map((plan) => (
-              <PlanPickRow
-                key={plan.plan_key}
-                plan={plan}
-                selected={selectedPlanKey === plan.plan_key}
-                isCurrent={plan.plan_key === currentPlanKey}
-                interval={billingInterval}
-                onPress={() => setSelectedPlanKey(plan.plan_key)}
-              />
-            ))}
-          </View>
-
-          {selectedPlan ? (
-            <View
+          {verifyEmail ? (
+            <TextInput
+              value={verifyCode}
+              onChangeText={(value) =>
+                setVerifyCode(value.replace(/\D/g, "").slice(0, 4))
+              }
+              keyboardType="number-pad"
+              textContentType="oneTimeCode"
+              autoComplete="one-time-code"
+              maxLength={4}
+              placeholder="4-digit code"
+              placeholderTextColor={colors.textDim}
               style={{
-                borderRadius: 14,
                 borderWidth: 1,
                 borderColor: colors.border,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                color: colors.text,
+                fontSize: 22,
+                letterSpacing: 8,
+                textAlign: "center",
                 backgroundColor: colors.bgCard,
-                padding: 12,
-                gap: 4,
               }}
-            >
-              <Text style={{ color: colors.text, fontWeight: "700", fontSize: 13 }}>
-                {selectedIsCurrent ? "Current plan" : "Selected"}: {selectedPlan.label}
-              </Text>
-              <Text style={{ color: colors.accent, fontWeight: "700", fontSize: 14 }}>
-                {planDisplayPrice(selectedPlan, billingInterval).primary}
-              </Text>
-              <Text style={{ color: colors.textDim, fontSize: 11 }}>
-                {planDisplayPrice(selectedPlan, billingInterval).secondary}
-              </Text>
-            </View>
-          ) : null}
+            />
+          ) : (
+            <>
+              <View
+                style={{
+                  flexDirection: "row",
+                  backgroundColor: colors.bgSurface,
+                  borderRadius: 999,
+                  padding: 4,
+                  gap: 4,
+                }}
+              >
+                {(["monthly", "annual"] as const).map((interval) => (
+                  <Pressable
+                    key={interval}
+                    onPress={() => setBillingInterval(interval)}
+                    style={{
+                      flex: 1,
+                      borderRadius: 999,
+                      paddingVertical: 8,
+                      alignItems: "center",
+                      backgroundColor:
+                        billingInterval === interval ? colors.accent : "transparent",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color:
+                          billingInterval === interval ? "#fff" : colors.textMuted,
+                        fontWeight: "700",
+                        fontSize: 13,
+                        textTransform: "capitalize",
+                      }}
+                    >
+                      {interval}
+                      {interval === "annual" ? " (save ~16%)" : ""}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
 
-          <Button
-            label={
-              busy
-                ? "Starting Checkout…"
-                : selectedIsCurrent
-                  ? "Current plan"
-                  : "Continue to Stripe"
-            }
-            onPress={() => void onCheckout()}
-            disabled={busy || !selectedPlan || selectedIsCurrent}
-            fullWidth
-          />
+              <View style={{ gap: 8 }}>
+                {paidPlans.map((plan) => (
+                  <PlanPickRow
+                    key={plan.plan_key}
+                    plan={plan}
+                    selected={selectedPlanKey === plan.plan_key}
+                    isCurrent={plan.plan_key === currentPlanKey}
+                    interval={billingInterval}
+                    onPress={() => setSelectedPlanKey(plan.plan_key)}
+                  />
+                ))}
+              </View>
+
+              {selectedPlan ? (
+                <View
+                  style={{
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    backgroundColor: colors.bgCard,
+                    padding: 12,
+                    gap: 4,
+                  }}
+                >
+                  <Text style={{ color: colors.text, fontWeight: "700", fontSize: 13 }}>
+                    {selectedIsCurrent ? "Current plan" : "Selected"}: {selectedPlan.label}
+                  </Text>
+                  <Text style={{ color: colors.accent, fontWeight: "700", fontSize: 14 }}>
+                    {planDisplayPrice(selectedPlan, billingInterval).primary}
+                  </Text>
+                  <Text style={{ color: colors.textDim, fontSize: 11 }}>
+                    {planDisplayPrice(selectedPlan, billingInterval).secondary}
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          )}
+
+          {verifyEmail ? (
+            <>
+              <Button
+                label={busy ? "Opening Stripe…" : "Continue to Stripe"}
+                onPress={() => void onCheckout()}
+                disabled={busy || verifyCode.length < 4}
+                fullWidth
+              />
+              <Button
+                label={
+                  resendIn > 0
+                    ? `Resend code in ${String(Math.floor(resendIn / 60)).padStart(2, "0")}:${String(resendIn % 60).padStart(2, "0")}`
+                    : "Resend code"
+                }
+                variant="secondary"
+                onPress={() => void onResendVerification()}
+                disabled={busy || resendIn > 0}
+                fullWidth
+              />
+              <Button
+                label="Back"
+                variant="ghost"
+                onPress={() => {
+                  setVerifyEmail(null);
+                  setVerifyCode("");
+                }}
+                disabled={busy}
+                fullWidth
+              />
+            </>
+          ) : (
+            <Button
+              label={
+                busy
+                  ? "Sending code…"
+                  : selectedIsCurrent
+                    ? "Current plan"
+                    : "Verify email"
+              }
+              onPress={() => void onSendVerification()}
+              disabled={busy || !selectedPlan || selectedIsCurrent}
+              fullWidth
+            />
+          )}
           <Button
             label="Close"
             variant="ghost"
