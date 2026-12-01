@@ -61,9 +61,32 @@ export async function getSubscriptionOverview() {
   });
 }
 
+export type CheckoutVerification = {
+  email: string;
+  expires_in_seconds: number;
+  resend_after_seconds: number;
+  sent: boolean;
+  delivery: string;
+};
+
+export async function startCheckoutVerification() {
+  return request<CheckoutVerification>({
+    method: "POST",
+    url: "/subscription/checkout/verification",
+  });
+}
+
+export async function resendCheckoutVerification() {
+  return request<CheckoutVerification>({
+    method: "POST",
+    url: "/subscription/checkout/verification/resend",
+  });
+}
+
 export async function createSubscriptionCheckout(payload: {
   plan_key: string;
   billing_interval?: "monthly" | "annual";
+  verification_code: string;
 }) {
   return request<{
     checkout_url: string;
