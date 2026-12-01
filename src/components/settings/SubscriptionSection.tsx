@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -25,6 +25,91 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { toast } from "@/lib/toast";
 import { colors } from "@/theme/colors";
+
+const CODE_LENGTH = 4;
+
+function CheckoutCodeInput({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const inputs = useRef<(TextInput | null)[]>([]);
+  const [digits, setDigits] = useState<string[]>(() => Array(CODE_LENGTH).fill(""));
+
+  useEffect(() => {
+    if (value) return;
+    setDigits(Array(CODE_LENGTH).fill(""));
+  }, [value]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => inputs.current[0]?.focus(), 250);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const writeDigits = (next: string[]) => {
+    const clipped = next.slice(0, CODE_LENGTH);
+    while (clipped.length < CODE_LENGTH) clipped.push("");
+    setDigits(clipped);
+    onChange(clipped.join("").replace(/\D/g, "").slice(0, CODE_LENGTH));
+  };
+
+  const applyDigits = (raw: string, startIndex: number) => {
+    const chars = raw.replace(/\D/g, "").slice(0, CODE_LENGTH - startIndex).split("");
+    const next = digits.slice();
+    if (chars.length === 0) {
+      next[startIndex] = "";
+      writeDigits(next);
+      return;
+    }
+    chars.forEach((char, offset) => {
+      next[startIndex + offset] = char;
+    });
+    writeDigits(next);
+    const focusAt = Math.min(startIndex + chars.length, CODE_LENGTH - 1);
+    inputs.current[focusAt]?.focus();
+  };
+
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "center", gap: 12 }}>
+      {digits.map((digit, index) => (
+        <TextInput
+          key={index}
+          ref={(ref) => {
+            inputs.current[index] = ref;
+          }}
+          value={digit}
+          onChangeText={(text) => applyDigits(text, index)}
+          onKeyPress={({ nativeEvent }) => {
+            if (nativeEvent.key === "Backspace" && !digit && index > 0) {
+              inputs.current[index - 1]?.focus();
+            }
+          }}
+          keyboardType="number-pad"
+          inputMode="numeric"
+          textContentType={index === 0 ? "oneTimeCode" : "none"}
+          autoComplete={index === 0 ? "one-time-code" : "off"}
+          maxLength={index === 0 ? CODE_LENGTH : 1}
+          selectTextOnFocus
+          accessibilityLabel={`Digit ${index + 1} of ${CODE_LENGTH}`}
+          style={{
+            width: 58,
+            height: 58,
+            borderRadius: 14,
+            backgroundColor: colors.bgCard,
+            borderWidth: 1.5,
+            borderColor: digit ? colors.accent : colors.border,
+            color: colors.text,
+            fontSize: 24,
+            fontWeight: "700",
+            textAlign: "center",
+          }}
+        />
+      ))}
+    </View>
+  );
+}
 
 function formatMoney(amount: number | null | undefined): string {
   if (amount == null || !Number.isFinite(amount)) return "Custom";
@@ -558,30 +643,7 @@ export function SubscriptionSection() {
           </Text>
 
           {verifyEmail ? (
-            <TextInput
-              value={verifyCode}
-              onChangeText={(value) =>
-                setVerifyCode(value.replace(/\D/g, "").slice(0, 4))
-              }
-              keyboardType="number-pad"
-              textContentType="oneTimeCode"
-              autoComplete="one-time-code"
-              maxLength={4}
-              placeholder="4-digit code"
-              placeholderTextColor={colors.textDim}
-              style={{
-                borderWidth: 1,
-                borderColor: colors.border,
-                borderRadius: 12,
-                paddingHorizontal: 14,
-                paddingVertical: 12,
-                color: colors.text,
-                fontSize: 22,
-                letterSpacing: 8,
-                textAlign: "center",
-                backgroundColor: colors.bgCard,
-              }}
-            />
+            <CheckoutCodeInput value={verifyCode} onChange={setVerifyCode} />
           ) : (
             <>
               <View
