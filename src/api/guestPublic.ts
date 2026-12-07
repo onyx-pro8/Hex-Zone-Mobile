@@ -81,6 +81,15 @@ function mapGuestAccessErrorCode(code?: string, fallback?: string): string {
   if (c === "INVALID_GUEST_TOKEN" || c === "TOKEN_ZONE_MISMATCH") {
     return "This invite link is invalid. Ask your host for a new guest invite.";
   }
+  if (c === "TOKEN_DEPLETED") {
+    return "This guest QR code has already been used. Ask your host for a new one.";
+  }
+  if (c === "TOKEN_EXPIRED") {
+    return "This guest QR code has expired. Ask your host for a new one.";
+  }
+  if (c === "TOKEN_REVOKED") {
+    return "This guest QR code is no longer valid. Ask your host for a new one.";
+  }
   if (c === "GUEST_NOT_AUTHORIZED_FOR_ZONE") {
     return "Access denied for this zone. Please choose an authorized zone.";
   }
@@ -223,12 +232,21 @@ export type GuestQrTokenPreview = {
   has_event_id: boolean;
 };
 
-/** Public: resolve Event ID / zone from opaque gt for the check-in form. */
+/**
+ * Public: resolve Event ID / zone from opaque gt for the check-in form.
+ *
+ * `retryable` is true when the server could not be reached or answered with a
+ * server error (for example while it is waking up); false when the QR itself
+ * cannot be used (unknown, revoked, expired or already used).
+ */
 export async function previewGuestQrToken(
   guestQrToken: string,
-): Promise<{ ok: true; data: GuestQrTokenPreview } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; data: GuestQrTokenPreview }
+  | { ok: false; message: string; retryable: boolean }
+> {
   const gt = guestQrToken.trim();
-  if (!gt) return { ok: false, message: "Missing guest QR token." };
+  if (!gt) return { ok: false, message: "Missing guest QR token.", retryable: false };
   try {
     const res = await guestAxios.get<unknown>("/api/access/qr-tokens/preview", {
       params: { guest_qr_token: gt },
@@ -236,7 +254,11 @@ export async function previewGuestQrToken(
     });
     if (res.status >= 400) {
       const { code, message } = readErrorBody(res.data);
-      return { ok: false, message: mapGuestAccessErrorCode(code, message) };
+      return {
+        ok: false,
+        message: mapGuestAccessErrorCode(code, message),
+        retryable: res.status >= 500,
+      };
     }
     const data = unwrapEnvelope(res.data);
     const row =
@@ -246,7 +268,9 @@ export async function previewGuestQrToken(
     const zone_id = readString(row, ["zone_id", "zoneId"]) ?? "";
     const event_id = readString(row, ["event_id", "eventId"]) ?? null;
     const is_network_access = Boolean(row.is_network_access ?? row.isNetworkAccess);
-    if (!zone_id) return { ok: false, message: "Invalid guest QR preview." };
+    // An answer without a zone is not the preview (e.g. a page shown while the
+    // server starts), so it is worth asking again.
+    if (!zone_id) return { ok: false, message: "Invalid guest QR preview.", retryable: true };
     return {
       ok: true,
       data: {
@@ -257,9 +281,10 @@ export async function previewGuestQrToken(
       },
     };
   } catch (err) {
+    // No answer at all: timeout or no connection.
     const ax = err as AxiosError;
     const { message } = readErrorBody(ax.response?.data);
-    return { ok: false, message: message || "Could not preview guest QR." };
+    return { ok: false, message: message || "Could not preview guest QR.", retryable: true };
   }
 }
 

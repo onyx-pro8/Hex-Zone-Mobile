@@ -64,6 +64,22 @@ type Phase =
 
 const POLL_MS = 3500;
 
+/** QR check on open: tries while the server wakes up (each try times out after 20 s). */
+const PREVIEW_ATTEMPTS = 3;
+const PREVIEW_RETRY_MS = 3000;
+
+type PreviewState =
+  | { id: "idle" }
+  | { id: "loading" }
+  /** The QR cannot be used (unknown, revoked, expired or already used). */
+  | { id: "invalid"; message: string }
+  /** The server could not be reached; the guest can try again or still submit. */
+  | { id: "unreachable" };
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 const inputStyle = {
   backgroundColor: colors.bgCard,
   borderWidth: 1,
@@ -117,6 +133,10 @@ export default function GuestAccessScreen() {
   const [guestName, setGuestName] = useState("");
   const [eventId, setEventId] = useState(eidFromQuery);
   const [eventIdLocked, setEventIdLocked] = useState(Boolean(eidFromQuery));
+  const [preview, setPreview] = useState<PreviewState>(
+    gt ? { id: "loading" } : { id: "idle" },
+  );
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [position, setPosition] = useState<
     { lat: number; lng: number } | null
   >(null);
@@ -136,23 +156,46 @@ export default function GuestAccessScreen() {
     setEventIdLocked(Boolean(eidFromQuery));
   }, [eidFromQuery]);
 
-  /* Resolve Event ID from opaque gt (pass QR omits eid from the URL). */
+  /*
+   * Check the scanned QR and resolve its Event ID (pass QRs omit eid from the URL).
+   * A QR that cannot be used shows why straight away instead of after submit, and
+   * the check is retried while the server is waking up.
+   */
   useEffect(() => {
-    if (!gt || eidFromQuery) return;
+    if (!gt) {
+      setPreview({ id: "idle" });
+      return;
+    }
     let cancelled = false;
+    setPreview({ id: "loading" });
     void (async () => {
-      const preview = await previewGuestQrToken(gt);
-      if (cancelled) return;
-      if (!preview.ok) return;
-      const eid = (preview.data.event_id ?? "").trim();
-      if (!eid) return;
-      setEventId(eid);
-      setEventIdLocked(true);
+      for (let attempt = 1; attempt <= PREVIEW_ATTEMPTS; attempt += 1) {
+        const result = await previewGuestQrToken(gt);
+        if (cancelled) return;
+        if (result.ok) {
+          const eid = (result.data.event_id ?? "").trim();
+          if (eid && !eidFromQuery) {
+            setEventId(eid);
+            setEventIdLocked(true);
+          }
+          setPreview({ id: "idle" });
+          return;
+        }
+        if (!result.retryable) {
+          setPreview({ id: "invalid", message: result.message });
+          return;
+        }
+        if (attempt < PREVIEW_ATTEMPTS) {
+          await wait(PREVIEW_RETRY_MS);
+          if (cancelled) return;
+        }
+      }
+      setPreview({ id: "unreachable" });
     })();
     return () => {
       cancelled = true;
     };
-  }, [gt, eidFromQuery]);
+  }, [gt, eidFromQuery, previewAttempt]);
 
   /* Prefill guest name from the signed-in member account when present. */
   useEffect(() => {
@@ -639,7 +682,47 @@ export default function GuestAccessScreen() {
                 </Card>
               ) : null}
 
-              {phase.id === "form" ? (
+              {phase.id === "form" && preview.id === "invalid" ? (
+                <Card glow style={{ gap: 10 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <ShieldAlert size={20} color={colors.warning} />
+                    <Text
+                      style={{
+                        color: colors.text,
+                        fontWeight: "700",
+                        fontSize: 16,
+                      }}
+                    >
+                      This QR code can't be used
+                    </Text>
+                  </View>
+                  <Text
+                    style={{
+                      color: colors.textMuted,
+                      fontSize: 13,
+                      lineHeight: 19,
+                    }}
+                  >
+                    {preview.message}
+                  </Text>
+                  <Button
+                    label={memberToken ? "Back to dashboard" : "Back to welcome"}
+                    variant="outline"
+                    onPress={() =>
+                      router.replace(memberToken ? "/(tabs)" : "/(auth)/welcome")
+                    }
+                    fullWidth
+                  />
+                </Card>
+              ) : null}
+
+              {phase.id === "form" && preview.id !== "invalid" ? (
                 <Card style={{ gap: 12 }}>
                   <View>
                     <Text style={labelStyle}>Your name (required)</Text>
@@ -655,23 +738,50 @@ export default function GuestAccessScreen() {
 
                   <View>
                     <Text style={labelStyle}>
-                      {eventIdLocked ? "Event id" : "Event id (optional)"}
+                      {eventIdLocked || preview.id === "loading"
+                        ? "Event id"
+                        : "Event id (optional)"}
                     </Text>
                     <TextInput
                       value={eventId}
                       onChangeText={setEventId}
-                      editable={!eventIdLocked}
+                      editable={!eventIdLocked && preview.id !== "loading"}
                       placeholder={
-                        eventIdLocked
-                          ? "From invitation"
-                          : "e.g. EVT-2026-GALA"
+                        preview.id === "loading"
+                          ? "Loading from invitation…"
+                          : eventIdLocked
+                            ? "From invitation"
+                            : "e.g. EVT-2026-GALA"
                       }
                       placeholderTextColor={colors.textDim}
                       style={{
                         ...inputStyle,
-                        opacity: eventIdLocked ? 0.7 : 1,
+                        opacity: eventIdLocked || preview.id === "loading" ? 0.7 : 1,
                       }}
                     />
+                    {preview.id === "unreachable" ? (
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 10,
+                          marginTop: 8,
+                        }}
+                      >
+                        <Text
+                          style={{ color: colors.warning, fontSize: 12, flex: 1 }}
+                        >
+                          Couldn't load the Event ID from this invitation. Check
+                          your connection and try again.
+                        </Text>
+                        <Button
+                          label="Try again"
+                          size="sm"
+                          variant="outline"
+                          onPress={() => setPreviewAttempt((n) => n + 1)}
+                        />
+                      </View>
+                    ) : null}
                   </View>
 
                   <View
