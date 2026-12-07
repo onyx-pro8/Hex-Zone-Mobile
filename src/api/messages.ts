@@ -54,6 +54,8 @@ export type Message = {
   relevant_zone_label?: string | null;
   /** Up to 5 image URLs (https or data:) attached to the message. */
   images?: string[];
+  /** Button under the message, e.g. "View product" on an MDTMS listing. */
+  link?: { url: string; label: string };
 };
 
 export type ListMessagesParams = {
@@ -361,6 +363,7 @@ export function normalizeMessage(raw: unknown): Message | null {
   }
 
   const images = extractMessageImages(row, msgRecord, rowStructuredPayload);
+  const link = extractMessageLink([msgRecord, metadataMsg, rowStructuredPayload, row]);
 
   const allowSyntheticBody = type === "PERMISSION" || type === "CHAT";
   if (textValue.length === 0 && allowSyntheticBody && msgRecord && images.length === 0) {
@@ -501,7 +504,24 @@ export function normalizeMessage(raw: unknown): Message | null {
     ...(relevantZoneName ? { relevant_zone_name: relevantZoneName } : {}),
     ...(relevantZoneLabel ? { relevant_zone_label: relevantZoneLabel } : {}),
     ...(images.length ? { images } : {}),
+    ...(link ? { link } : {}),
   };
+}
+
+/** Only plain web links become buttons: never javascript: or app schemes. */
+function extractMessageLink(
+  sources: (Record<string, unknown> | null)[],
+): { url: string; label: string } | null {
+  for (const source of sources) {
+    const url = typeof source?.link_url === "string" ? source.link_url.trim() : "";
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) continue;
+    const label =
+      typeof source?.link_label === "string" && source.link_label.trim()
+        ? source.link_label.trim().slice(0, 40)
+        : "Open link";
+    return { url, label };
+  }
+  return null;
 }
 
 function messagesListPath(): string {
