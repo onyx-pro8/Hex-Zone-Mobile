@@ -9,7 +9,14 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { KeyRound, Layers, Pencil, Save, Trash2 } from "lucide-react-native";
+import {
+  KeyRound,
+  Layers,
+  LogOut,
+  Pencil,
+  Save,
+  Trash2,
+} from "lucide-react-native";
 import { AppHeader } from "@/components/ui/AppHeader";
 import {
   colorForZoneType,
@@ -39,6 +46,10 @@ type Props = {
   communities?: JoinedCommunity[];
   openCommunityId?: string | null;
   onSelectCommunity?: (communalId: string) => void;
+  /** Leave a joined community (the caller confirms first). */
+  onLeaveCommunity?: (community: JoinedCommunity) => void;
+  /** Communal ID being left right now — its Leave button shows a spinner. */
+  leavingCommunityId?: string | null;
   /** Used for the "Zone limit: X of Y used" line. */
   zoneLimit?: ZoneCapabilities | null;
   loadingList: boolean;
@@ -70,6 +81,8 @@ export function ZonesPageHeader({
   communities = [],
   openCommunityId = null,
   onSelectCommunity,
+  onLeaveCommunity,
+  leavingCommunityId = null,
   zoneLimit = null,
   loadingList,
   listError,
@@ -250,56 +263,85 @@ export function ZonesPageHeader({
                   {communities.map((community) => {
                     const canOpen = community.zone_count > 0;
                     const open = openCommunityId === community.communal_id;
+                    const leaving = leavingCommunityId === community.communal_id;
                     return (
-                      <Pressable
+                      <View
                         key={community.communal_id}
-                        onPress={() => {
-                          if (!canOpen || !onSelectCommunity) return;
-                          onListOpenChange(false);
-                          onSelectCommunity(community.communal_id);
-                        }}
-                        disabled={!canOpen}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Show community ${community.communal_id} on the map`}
                         style={[
                           styles.communalRow,
                           open ? styles.communityRowOpen : null,
-                          !canOpen ? { opacity: 0.7 } : null,
                         ]}
                       >
-                        <View
+                        <Pressable
+                          onPress={() => {
+                            if (!canOpen || !onSelectCommunity) return;
+                            onListOpenChange(false);
+                            onSelectCommunity(community.communal_id);
+                          }}
+                          disabled={!canOpen}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Show community ${community.communal_id} on the map`}
                           style={[
-                            styles.swatch,
-                            { backgroundColor: colorForZoneType("communal_id") },
+                            styles.communityOpenArea,
+                            !canOpen ? { opacity: 0.7 } : null,
                           ]}
-                        />
-                        <View style={styles.communalIdBlock}>
-                          <Text style={styles.rowName} numberOfLines={1}>
-                            {community.communal_id}
-                          </Text>
-                          <Text style={styles.rowMeta} numberOfLines={1}>
-                            {neighbourhoodCount(community.zone_count)}
-                          </Text>
-                        </View>
-                        <View style={styles.communalMetaBlock}>
-                          <Text
-                            style={styles.communalMetaPrimary}
-                            numberOfLines={1}
-                          >
-                            {community.is_primary_slot
-                              ? "Your primary"
-                              : "Counts as 1 zone"}
-                          </Text>
-                          {community.creator_name ? (
+                        >
+                          <View
+                            style={[
+                              styles.swatch,
+                              { backgroundColor: colorForZoneType("communal_id") },
+                            ]}
+                          />
+                          <View style={styles.communalIdBlock}>
+                            <Text style={styles.rowName} numberOfLines={1}>
+                              {community.communal_id}
+                            </Text>
+                            <Text style={styles.rowMeta} numberOfLines={1}>
+                              {neighbourhoodCount(community.zone_count)}
+                            </Text>
+                          </View>
+                          <View style={styles.communalMetaBlock}>
                             <Text
-                              style={styles.communalMetaSecondary}
+                              style={styles.communalMetaPrimary}
                               numberOfLines={1}
                             >
-                              {community.creator_name}
+                              {community.is_primary_slot
+                                ? "Your primary"
+                                : "Counts as 1 zone"}
                             </Text>
-                          ) : null}
-                        </View>
-                      </Pressable>
+                            {community.creator_name ? (
+                              <Text
+                                style={styles.communalMetaSecondary}
+                                numberOfLines={1}
+                              >
+                                {community.creator_name}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </Pressable>
+                        {onLeaveCommunity ? (
+                          <Pressable
+                            onPress={() => onLeaveCommunity(community)}
+                            disabled={leavingCommunityId != null}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Leave community ${community.communal_id}`}
+                            style={[
+                              styles.leaveBtn,
+                              leavingCommunityId != null && !leaving
+                                ? { opacity: 0.45 }
+                                : null,
+                            ]}
+                          >
+                            {leaving ? (
+                              <ActivityIndicator size="small" color={colors.danger} />
+                            ) : (
+                              <LogOut size={14} color={colors.danger} strokeWidth={2.2} />
+                            )}
+                            <Text style={styles.leaveBtnText}>Leave</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
                     );
                   })}
                 </View>
@@ -640,6 +682,27 @@ const styles = StyleSheet.create({
   communityRowOpen: {
     backgroundColor: "rgba(139, 92, 246, 0.08)",
     borderRadius: 10,
+  },
+  communityOpenArea: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  leaveBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: "rgba(255,82,82,0.1)",
+  },
+  leaveBtnText: {
+    color: colors.danger,
+    fontSize: 11,
+    fontWeight: "800",
   },
   limitLine: {
     color: colors.textDim,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Modal,
   Platform,
@@ -52,7 +53,12 @@ import {
   useZoneBuilder,
   zoneHasCommunalId,
 } from "@/hooks/useZoneBuilder";
-import { listZonesForCommunalId, type CommunalIdRow } from "@/api/zones";
+import {
+  leaveCommunalId,
+  listZonesForCommunalId,
+  type CommunalIdRow,
+  type JoinedCommunity,
+} from "@/api/zones";
 import { hasSystemAccess, normalizeAccountType } from "@/lib/accountLimits";
 import {
   COMMUNITY_LAYER_PREFIX,
@@ -191,6 +197,7 @@ export default function DashboardScreen() {
   const [communalZonesLoading, setCommunalZonesLoading] = useState(false);
   /** Joined community shown neighbourhood by neighbourhood (others are 1 zone). */
   const [openCommunity, setOpenCommunity] = useState<string | null>(null);
+  const [leavingCommunity, setLeavingCommunity] = useState<string | null>(null);
 
   const handlePublicZonesMenuOpenChange = useCallback((open: boolean) => {
     setDetailScrollEnabled(!open);
@@ -250,6 +257,40 @@ export default function DashboardScreen() {
     setFocusLayerId(`${COMMUNITY_LAYER_PREFIX}${communalId}`);
     setFocusLayerToken((token) => token + 1);
   }, []);
+
+  const refreshList = builder.refresh;
+  const handleLeaveCommunity = useCallback(
+    (community: JoinedCommunity) => {
+      const id = community.communal_id;
+      const freed = community.counts_toward_limit ? " and 1 zone slot is freed" : "";
+      Alert.alert(
+        `Leave ${id}?`,
+        `Its neighbourhoods leave your Zones map${freed}.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Leave",
+            style: "destructive",
+            onPress: () => {
+              void (async () => {
+                setLeavingCommunity(id);
+                const res = await leaveCommunalId(id);
+                setLeavingCommunity(null);
+                if (res.error) {
+                  toast.error(res.error);
+                  return;
+                }
+                setOpenCommunity((current) => (current === id ? null : current));
+                toast.success(`You left ${id}.`);
+                await refreshList();
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [refreshList],
+  );
 
   const handleLayerTap = useCallback(
     (layerId: string) => {
@@ -649,6 +690,8 @@ export default function DashboardScreen() {
             communities={builder.joinedCommunities}
             openCommunityId={openCommunity}
             onSelectCommunity={showCommunity}
+            onLeaveCommunity={handleLeaveCommunity}
+            leavingCommunityId={leavingCommunity}
             zoneLimit={builder.capabilities}
             loadingList={builder.loadingList}
             listError={builder.listError}

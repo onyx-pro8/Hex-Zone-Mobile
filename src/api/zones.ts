@@ -104,6 +104,15 @@ export type JoinedCommunity = {
   zones: SavedZone[];
 };
 
+/** Leave a joined community, which frees the zone slot it used. */
+export async function leaveCommunalId(referenceId: string) {
+  const id = referenceId.trim().toUpperCase();
+  return request<{ communal_id: string; left: boolean }>({
+    method: "POST",
+    url: `/zones/communal-ids/${encodeURIComponent(id)}/leave`,
+  });
+}
+
 export async function listJoinedCommunities() {
   return request<JoinedCommunity[]>({
     method: "GET",
