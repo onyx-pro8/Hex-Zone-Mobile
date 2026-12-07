@@ -1142,6 +1142,10 @@ function NetworkAccessSection({
         One reusable link per network. Guests request access, and an administrator
         approves them before they can sign in.
       </Text>
+      <Text style={{ color: colors.textDim, fontSize: 12, lineHeight: 17 }}>
+        For any guest: guests type their own Event ID. To fill in a guest's Event
+        ID automatically, share that guest's pass QR instead (Passes → Show QR).
+      </Text>
       {loading ? <ActivityIndicator color={colors.accent} /> : null}
       {url ? (
         <View style={{ alignItems: "center", gap: 10 }}>

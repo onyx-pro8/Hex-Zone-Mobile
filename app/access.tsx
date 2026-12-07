@@ -137,6 +137,8 @@ export default function GuestAccessScreen() {
     gt ? { id: "loading" } : { id: "idle" },
   );
   const [previewAttempt, setPreviewAttempt] = useState(0);
+  /** Shared network QR: it has no Event ID, so the guest types their own. */
+  const [networkQr, setNetworkQr] = useState(Boolean(nid));
   const [position, setPosition] = useState<
     { lat: number; lng: number } | null
   >(null);
@@ -163,6 +165,7 @@ export default function GuestAccessScreen() {
    */
   useEffect(() => {
     if (!gt) {
+      setNetworkQr(Boolean(nid));
       setPreview({ id: "idle" });
       return;
     }
@@ -173,6 +176,7 @@ export default function GuestAccessScreen() {
         const result = await previewGuestQrToken(gt);
         if (cancelled) return;
         if (result.ok) {
+          setNetworkQr(Boolean(nid) || result.data.is_network_access);
           const eid = (result.data.event_id ?? "").trim();
           if (eid && !eidFromQuery) {
             setEventId(eid);
@@ -195,7 +199,7 @@ export default function GuestAccessScreen() {
     return () => {
       cancelled = true;
     };
-  }, [gt, eidFromQuery, previewAttempt]);
+  }, [gt, nid, eidFromQuery, previewAttempt]);
 
   /* Prefill guest name from the signed-in member account when present. */
   useEffect(() => {
@@ -759,6 +763,13 @@ export default function GuestAccessScreen() {
                         opacity: eventIdLocked || preview.id === "loading" ? 0.7 : 1,
                       }}
                     />
+                    {networkQr && !eventIdLocked && preview.id === "idle" ? (
+                      <Text
+                        style={{ color: colors.textDim, fontSize: 12, marginTop: 6 }}
+                      >
+                        Type the Event ID from your invitation, if you have one.
+                      </Text>
+                    ) : null}
                     {preview.id === "unreachable" ? (
                       <View
                         style={{
