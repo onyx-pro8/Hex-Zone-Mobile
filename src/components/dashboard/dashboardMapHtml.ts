@@ -212,6 +212,16 @@ export function buildDashboardMapHtml(zoomControlTop = 96): string {
         });
       }
 
+      // Tapping a saved zone while not drawing tells the app which zone it was.
+      // While drawing, the tap still reaches the map click handler as before.
+      function addSavedShape(shape, layerId) {
+        shape.on('click', function () {
+          if (!state || state.drawMode !== 'none') return;
+          post({ type: 'layerTap', id: String(layerId) });
+        });
+        shape.addTo(savedLayerGroup);
+      }
+
       function renderSavedLayers(layers) {
         clearGroup(savedLayerGroup);
         if (!layers || !layers.length) return;
@@ -219,45 +229,45 @@ export function buildDashboardMapHtml(zoomControlTop = 96): string {
           var col = layer.color || ACCENT;
           (layer.rings || []).forEach(function (ring) {
             if (!ring || ring.length < 3) return;
-            L.polygon(ring.map(function (p) { return [p[0], p[1]]; }), {
+            addSavedShape(L.polygon(ring.map(function (p) { return [p[0], p[1]]; }), {
               color: col,
               weight: 2,
               fillColor: col,
               fillOpacity: 0.14
-            }).addTo(savedLayerGroup);
+            }), layer.id);
           });
           (layer.circles || []).forEach(function (c) {
             if (!c || !c.center) return;
-            L.circle(c.center, {
+            addSavedShape(L.circle(c.center, {
               radius: c.radiusMeters,
               color: col,
               weight: 2,
               fillColor: col,
               fillOpacity: 0.14
-            }).addTo(savedLayerGroup);
+            }), layer.id);
           });
           var lib = H3 || getH3();
           if (lib && lib.cellToBoundary && (layer.h3Cells || []).length) {
             layer.h3Cells.forEach(function (cell) {
               try {
                 var boundary = lib.cellToBoundary(cell);
-                L.polygon(boundary.map(function (p) { return [p[0], p[1]]; }), {
+                addSavedShape(L.polygon(boundary.map(function (p) { return [p[0], p[1]]; }), {
                   color: col,
                   weight: 1,
                   fillColor: col,
                   fillOpacity: 0.22
-                }).addTo(savedLayerGroup);
+                }), layer.id);
               } catch (e) {}
             });
           }
           if (layer.marker) {
-            L.circleMarker(layer.marker, {
+            addSavedShape(L.circleMarker(layer.marker, {
               radius: 6,
               color: col,
               fillColor: col,
               fillOpacity: 1,
               weight: 2
-            }).addTo(savedLayerGroup);
+            }), layer.id);
           }
         });
       }
@@ -427,6 +437,20 @@ export function buildDashboardMapHtml(zoomControlTop = 96): string {
             var focusLayer = (next.savedLayers || []).find(function (layer) {
               return String(layer.id) === focusId;
             });
+            if (!focusLayer) {
+              // An opened community: fit every neighbourhood in the group.
+              var group = (next.savedLayers || []).filter(function (layer) {
+                return layer.groupId != null && String(layer.groupId) === focusId;
+              });
+              if (group.length) {
+                focusLayer = { rings: [], circles: [], h3Cells: [], marker: group[0].marker };
+                group.forEach(function (layer) {
+                  focusLayer.rings = focusLayer.rings.concat(layer.rings || []);
+                  focusLayer.circles = focusLayer.circles.concat(layer.circles || []);
+                  focusLayer.h3Cells = focusLayer.h3Cells.concat(layer.h3Cells || []);
+                });
+              }
+            }
             var focusBounds = next.focusShape
               ? boundsForFocusShape(focusLayer, next.focusShape)
               : boundsForSavedLayer(focusLayer);

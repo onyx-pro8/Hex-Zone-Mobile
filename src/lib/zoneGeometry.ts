@@ -193,6 +193,8 @@ export type MapZoneLayer = {
   marker?: LatLng;
   /** Raw API row preserved for type-specific summary / metadata UI. */
   raw: SavedZone;
+  /** Shared by layers that belong together (an opened community's neighbourhoods). */
+  groupId?: string;
 };
 
 export const ZONE_COLORS: Record<ZoneType, string> = {
@@ -508,6 +510,52 @@ export function zoneRecordToLayer(
     h3Cells,
     marker: readZoneCenter(zone) ?? undefined,
     raw: zone,
+  };
+}
+
+/** Map layer id of a joined community drawn as one zone. */
+export const COMMUNITY_LAYER_PREFIX = "community:";
+/** Map layer id prefix of one neighbourhood once its community is opened. */
+export const COMMUNITY_PART_PREFIX = "community-zone:";
+
+export function neighbourhoodCount(count: number): string {
+  return `${count} neighbourhood${count === 1 ? "" : "s"}`;
+}
+
+/** Each neighbourhood of a community as its own layer, named "Communal ID (zone name)". */
+export function communityPartLayers(
+  communalId: string,
+  zones: SavedZone[],
+): MapZoneLayer[] {
+  return zones
+    .map((zone, index) =>
+      zoneRecordToLayer({ ...zone, shared_via_communal: true }, index),
+    )
+    .filter((layer): layer is MapZoneLayer => layer != null)
+    .map((layer) => ({
+      ...layer,
+      id: `${COMMUNITY_PART_PREFIX}${layer.id}`,
+      name: `${communalId} (${layer.name})`,
+    }));
+}
+
+/** All of a community's neighbourhoods drawn as a single zone. */
+export function communityAsOneLayer(
+  communalId: string,
+  zones: SavedZone[],
+): MapZoneLayer | null {
+  const parts = communityPartLayers(communalId, zones);
+  if (parts.length === 0) return null;
+  return {
+    id: `${COMMUNITY_LAYER_PREFIX}${communalId}`,
+    name: `${communalId} · ${neighbourhoodCount(parts.length)}`,
+    zoneType: "communal_id",
+    color: colorForZoneType("communal_id"),
+    rings: parts.flatMap((part) => part.rings),
+    h3Cells: parts.flatMap((part) => part.h3Cells),
+    circles: parts.flatMap((part) => part.circles),
+    marker: parts.find((part) => part.marker)?.marker,
+    raw: parts[0].raw,
   };
 }
 

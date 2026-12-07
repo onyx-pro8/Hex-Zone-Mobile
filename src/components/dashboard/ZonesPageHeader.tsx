@@ -12,9 +12,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyRound, Layers, Pencil, Save, Trash2 } from "lucide-react-native";
 import { AppHeader } from "@/components/ui/AppHeader";
 import {
+  colorForZoneType,
   isAccessedZone,
   isOwnZone,
   listZoneShapes,
+  neighbourhoodCount,
   savedZoneRecordId,
   summarizeZone,
   ZONE_TYPE_LABELS,
@@ -22,13 +24,23 @@ import {
   type MapZoneLayer,
   type ZoneShapeItem,
 } from "@/lib/zoneGeometry";
-import type { CommunalIdRow } from "@/api/zones";
+import type {
+  CommunalIdRow,
+  JoinedCommunity,
+  ZoneCapabilities,
+} from "@/api/zones";
 import { colors } from "@/theme/colors";
 
 type Props = {
   subtitle: string;
   layers: MapZoneLayer[];
   networkCommunalIds?: CommunalIdRow[];
+  /** Joined communities — each counts as 1 zone toward the limit. */
+  communities?: JoinedCommunity[];
+  openCommunityId?: string | null;
+  onSelectCommunity?: (communalId: string) => void;
+  /** Used for the "Zone limit: X of Y used" line. */
+  zoneLimit?: ZoneCapabilities | null;
   loadingList: boolean;
   listError: string | null;
   currentUserId?: string;
@@ -55,6 +67,10 @@ export function ZonesPageHeader({
   subtitle,
   layers,
   networkCommunalIds = [],
+  communities = [],
+  openCommunityId = null,
+  onSelectCommunity,
+  zoneLimit = null,
   loadingList,
   listError,
   currentUserId,
@@ -81,6 +97,21 @@ export function ZonesPageHeader({
   const visibleLayers = mineLayers;
 
   const shapes = shapesLayer ? listZoneShapes(shapesLayer) : [];
+  const joinedSlots = zoneLimit?.joined_community_count ?? 0;
+  const slotsUsed =
+    zoneLimit?.own_zone_count != null
+      ? zoneLimit.own_zone_count + joinedSlots
+      : zoneLimit?.max_total != null && zoneLimit.remaining_total != null
+        ? Math.max(0, zoneLimit.max_total - zoneLimit.remaining_total)
+        : null;
+  const limitLine =
+    slotsUsed != null && zoneLimit?.max_total != null
+      ? `Zone limit: ${slotsUsed} of ${zoneLimit.max_total} used${
+          joinedSlots > 0
+            ? ` · includes ${joinedSlots} joined ${joinedSlots === 1 ? "community" : "communities"}, 1 zone each`
+            : ""
+        }`
+      : null;
 
   const handleLayerPress = (layer: MapZoneLayer) => {
     const pieces = listZoneShapes(layer);
@@ -191,15 +222,18 @@ export function ZonesPageHeader({
           />
           <View style={[styles.dropdown, { marginTop: insets.top + 72 }]}>
             <Text style={styles.dropdownTitle}>
-              Mine ({mineLayers.length})
+              Mine ({mineLayers.length + communities.length})
             </Text>
+            {limitLine ? <Text style={styles.limitLine}>{limitLine}</Text> : null}
             {loadingList && visibleLayers.length === 0 ? (
               <ActivityIndicator
                 color={colors.accent}
                 style={{ marginVertical: 16 }}
               />
             ) : null}
-            {!loadingList && visibleLayers.length === 0 ? (
+            {!loadingList &&
+            visibleLayers.length === 0 &&
+            communities.length === 0 ? (
               <Text style={styles.emptyText}>
                 {listError ? "Could not load zones." : "No zones yet."}
               </Text>
@@ -208,6 +242,68 @@ export function ZonesPageHeader({
               style={{ maxHeight: 280 }}
               keyboardShouldPersistTaps="handled"
             >
+              {communities.length > 0 ? (
+                <View style={{ marginBottom: 8 }}>
+                  <Text style={styles.sectionLabel}>
+                    Joined communities ({communities.length})
+                  </Text>
+                  {communities.map((community) => {
+                    const canOpen = community.zone_count > 0;
+                    const open = openCommunityId === community.communal_id;
+                    return (
+                      <Pressable
+                        key={community.communal_id}
+                        onPress={() => {
+                          if (!canOpen || !onSelectCommunity) return;
+                          onListOpenChange(false);
+                          onSelectCommunity(community.communal_id);
+                        }}
+                        disabled={!canOpen}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Show community ${community.communal_id} on the map`}
+                        style={[
+                          styles.communalRow,
+                          open ? styles.communityRowOpen : null,
+                          !canOpen ? { opacity: 0.7 } : null,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.swatch,
+                            { backgroundColor: colorForZoneType("communal_id") },
+                          ]}
+                        />
+                        <View style={styles.communalIdBlock}>
+                          <Text style={styles.rowName} numberOfLines={1}>
+                            {community.communal_id}
+                          </Text>
+                          <Text style={styles.rowMeta} numberOfLines={1}>
+                            {neighbourhoodCount(community.zone_count)}
+                          </Text>
+                        </View>
+                        <View style={styles.communalMetaBlock}>
+                          <Text
+                            style={styles.communalMetaPrimary}
+                            numberOfLines={1}
+                          >
+                            {community.is_primary_slot
+                              ? "Your primary"
+                              : "Counts as 1 zone"}
+                          </Text>
+                          {community.creator_name ? (
+                            <Text
+                              style={styles.communalMetaSecondary}
+                              numberOfLines={1}
+                            >
+                              {community.creator_name}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
               {networkCommunalIds.length > 0 ? (
                 <View style={{ marginBottom: 8 }}>
                   <Text style={styles.sectionLabel}>
@@ -271,7 +367,8 @@ export function ZonesPageHeader({
                   })}
                 </View>
               ) : null}
-              {visibleLayers.length > 0 && networkCommunalIds.length > 0 ? (
+              {visibleLayers.length > 0 &&
+              (networkCommunalIds.length > 0 || communities.length > 0) ? (
                 <Text style={styles.sectionLabel}>Zones</Text>
               ) : null}
               {visibleLayers.map((layer) => {
@@ -539,6 +636,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
+  },
+  communityRowOpen: {
+    backgroundColor: "rgba(139, 92, 246, 0.08)",
+    borderRadius: 10,
+  },
+  limitLine: {
+    color: colors.textDim,
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: -4,
+    marginBottom: 8,
+    paddingHorizontal: 4,
   },
   communalIdBlock: {
     flexShrink: 1,
