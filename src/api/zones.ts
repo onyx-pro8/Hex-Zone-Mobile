@@ -87,24 +87,34 @@ export type ZoneCapabilities = {
   can_create_secondary?: boolean;
   /** Zones the user created that count toward the limit. */
   own_zone_count?: number;
-  /** Joined communities, 1 zone each, in the same limit. */
+  /** Joined communities in the same limit. */
   joined_community_count?: number;
+  /** Zones those communities count as: 1 per zone each adds to the user's view. */
+  joined_zone_count?: number;
+  /** Primary zones in use; each zone of a joined community counts as 1 primary zone. */
+  primary_slots_used?: number;
+  /** Primary zones still free. */
+  remaining_primary?: number;
 };
 
 /** A community this account joined, with its zones (view-only). */
 export type JoinedCommunity = {
   communal_id: string;
-  /** True when it uses one slot of the zone limit. */
+  /** True when it counts toward the zone limit (all but a Solo Individual's primary community). */
   counts_toward_limit: boolean;
-  /** A Solo Individual's first community: their primary, no slot used. */
+  /** A Solo Individual's first community: their primary, no secondary slot used. */
   is_primary_slot?: boolean;
+  /** Primary zones it counts as: 1 per zone it adds (0 when all are already on the Zones list). */
+  counts_as_zones?: number;
   network_id?: string | null;
   creator_name?: string | null;
+  /** All the community's zones. */
   zone_count: number;
+  /** The zones it adds; a zone already on the Zones list or under another community is left out. */
   zones: SavedZone[];
 };
 
-/** Leave a joined community, which frees the zone slot it used. */
+/** Leave a joined community, which frees the primary zones and zone slots it used. */
 export async function leaveCommunalId(referenceId: string) {
   const id = referenceId.trim().toUpperCase();
   return request<{ communal_id: string; left: boolean }>({
