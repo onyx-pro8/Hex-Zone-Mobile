@@ -42,7 +42,7 @@ type Props = {
   subtitle: string;
   layers: MapZoneLayer[];
   networkCommunalIds?: CommunalIdRow[];
-  /** Joined communities — each counts as 1 zone toward the limit. */
+  /** Joined communities — each zone they add counts as 1 primary zone toward the limit. */
   communities?: JoinedCommunity[];
   openCommunityId?: string | null;
   onSelectCommunity?: (communalId: string) => void;
@@ -73,6 +73,15 @@ type Props = {
   showSave?: boolean;
   onUniversalAccessPress?: () => void;
 };
+
+function countLabel(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** Primary zones a joined community counts as: 1 per zone it adds to the Zones list. */
+function communityPrimaryZones(community: JoinedCommunity): number {
+  return community.counts_as_zones ?? 1;
+}
 
 export function ZonesPageHeader({
   subtitle,
@@ -110,21 +119,56 @@ export function ZonesPageHeader({
   const visibleLayers = mineLayers;
 
   const shapes = shapesLayer ? listZoneShapes(shapesLayer) : [];
-  const joinedSlots = zoneLimit?.joined_community_count ?? 0;
+  // Joined communities count 1 zone of the total for each zone they add.
+  const joinedZones = zoneLimit?.joined_zone_count ?? zoneLimit?.joined_community_count ?? 0;
+  const joinedCommunities = zoneLimit?.joined_community_count ?? 0;
   const slotsUsed =
     zoneLimit?.own_zone_count != null
-      ? zoneLimit.own_zone_count + joinedSlots
+      ? zoneLimit.own_zone_count + joinedZones
       : zoneLimit?.max_total != null && zoneLimit.remaining_total != null
         ? Math.max(0, zoneLimit.max_total - zoneLimit.remaining_total)
         : null;
   const limitLine =
     slotsUsed != null && zoneLimit?.max_total != null
       ? `Zone limit: ${slotsUsed} of ${zoneLimit.max_total} used${
-          joinedSlots > 0
-            ? ` · includes ${joinedSlots} joined ${joinedSlots === 1 ? "community" : "communities"}, 1 zone each`
+          joinedZones > 0
+            ? ` · includes ${countLabel(joinedZones, "zone", "zones")} from ${countLabel(joinedCommunities, "joined community", "joined communities")}`
             : ""
         }`
       : null;
+  // Only primary zones carry a Communal ID, so each zone a community adds is 1 primary zone.
+  const primaryUsed = zoneLimit?.primary_slots_used ?? zoneLimit?.admin_primary_count ?? null;
+  const maxPrimary = zoneLimit?.max_primary ?? null;
+  const communityPrimary = communities.reduce(
+    (sum, row) => sum + communityPrimaryZones(row),
+    0,
+  );
+  const primaryLine =
+    primaryUsed != null && maxPrimary != null
+      ? `Primary zones: ${primaryUsed} of ${maxPrimary} used${
+          communityPrimary > 0
+            ? ` · includes ${communityPrimary} from ${countLabel(communities.length, "joined community", "joined communities")}`
+            : ""
+        }`
+      : null;
+  const overTotal =
+    slotsUsed != null && zoneLimit?.max_total != null && slotsUsed > zoneLimit.max_total;
+  const overPrimary = primaryUsed != null && maxPrimary != null && primaryUsed > maxPrimary;
+  // Only a network administrator chooses zone tiers (an Individual has 1 primary zone).
+  const choosesTier =
+    String(zoneLimit?.role ?? "").toLowerCase() === "administrator" && (maxPrimary ?? 0) > 1;
+  const overLimitSteps: string[] = [];
+  if (overTotal || overPrimary) {
+    if (communities.length > 0) overLimitSteps.push("leave a community");
+    if (overPrimary && choosesTier) {
+      // With the total over too, a secondary zone would still use a slot.
+      overLimitSteps.push(overTotal ? "delete a primary zone" : "change a primary zone to secondary");
+    } else if (overTotal) {
+      overLimitSteps.push("delete a zone");
+    }
+  }
+  const overLimitLine =
+    overLimitSteps.length > 0 ? `Over the limit: ${overLimitSteps.join(" or ")}.` : null;
 
   const handleLayerPress = (layer: MapZoneLayer) => {
     const pieces = listZoneShapes(layer);
@@ -238,6 +282,10 @@ export function ZonesPageHeader({
               Mine ({mineLayers.length + communities.length})
             </Text>
             {limitLine ? <Text style={styles.limitLine}>{limitLine}</Text> : null}
+            {primaryLine ? <Text style={styles.limitLine}>{primaryLine}</Text> : null}
+            {overLimitLine ? (
+              <Text style={[styles.limitLine, styles.limitLineOver]}>{overLimitLine}</Text>
+            ) : null}
             {loadingList && visibleLayers.length === 0 ? (
               <ActivityIndicator
                 color={colors.accent}
@@ -261,7 +309,9 @@ export function ZonesPageHeader({
                     Joined communities ({communities.length})
                   </Text>
                   {communities.map((community) => {
-                    const canOpen = community.zone_count > 0;
+                    // Zones already on the list are not repeated under the community.
+                    const canOpen = community.zones.length > 0;
+                    const primaryZones = communityPrimaryZones(community);
                     const open = openCommunityId === community.communal_id;
                     const leaving = leavingCommunityId === community.communal_id;
                     return (
@@ -307,7 +357,9 @@ export function ZonesPageHeader({
                             >
                               {community.is_primary_slot
                                 ? "Your primary"
-                                : "Counts as 1 zone"}
+                                : primaryZones > 0
+                                  ? `Counts as ${countLabel(primaryZones, "primary zone", "primary zones")}`
+                                  : "Already on your list"}
                             </Text>
                             {community.creator_name ? (
                               <Text
@@ -711,6 +763,9 @@ const styles = StyleSheet.create({
     marginTop: -4,
     marginBottom: 8,
     paddingHorizontal: 4,
+  },
+  limitLineOver: {
+    color: colors.danger,
   },
   communalIdBlock: {
     flexShrink: 1,

@@ -262,7 +262,12 @@ export default function DashboardScreen() {
   const handleLeaveCommunity = useCallback(
     (community: JoinedCommunity) => {
       const id = community.communal_id;
-      const freed = community.counts_toward_limit ? " and 1 zone slot is freed" : "";
+      // A joined community counts 1 primary zone for each zone it adds.
+      const primary = community.counts_as_zones ?? 1;
+      const freed =
+        primary > 0
+          ? ` and the ${primary} primary zone${primary === 1 ? "" : "s"} it counts as ${primary === 1 ? "is" : "are"} freed`
+          : "";
       Alert.alert(
         `Leave ${id}?`,
         `Its neighbourhoods leave your Zones map${freed}.`,
