@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   Text,
   View,
@@ -179,6 +180,25 @@ export function RecentServicesSection({ zoneId, variant = "card" }: Props) {
                   ? formatServerDateTime(row.created_at)
                   : "Just now"}
               </Text>
+              {row.link ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(row.link!.url)}
+                  accessibilityRole="link"
+                  accessibilityLabel={row.link.label}
+                  style={({ pressed }) => ({
+                    alignSelf: "flex-start",
+                    marginTop: 6,
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    backgroundColor: pressed ? "#0b5f29" : "#0f7a35",
+                  })}
+                >
+                  <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "700" }}>
+                    {row.link.label}
+                  </Text>
+                </Pressable>
+              ) : null}
             </Pressable>
           ))}
 
