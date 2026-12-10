@@ -662,6 +662,25 @@ export function InboxMessageCard({
               {item.images?.length ? (
                 <MessageImageGallery uris={item.images} />
               ) : null}
+              {item.link ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(item.link!.url)}
+                  accessibilityRole="link"
+                  accessibilityLabel={item.link.label}
+                  style={({ pressed }) => ({
+                    alignSelf: "flex-start",
+                    marginTop: 8,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: pressed ? "#0b5f29" : "#0f7a35",
+                  })}
+                >
+                  <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>
+                    {item.link.label}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
 
           {showBadges ? (

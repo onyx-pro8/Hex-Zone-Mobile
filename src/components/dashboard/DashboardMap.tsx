@@ -32,6 +32,7 @@ type Message =
     }
   | { type: "locationError"; message: string }
   | { type: "userMovedMap" }
+  | { type: "layerTap"; id: string }
   | { type: "debug"; label: string; payload: unknown };
 
 type DashboardMapProps = {
@@ -63,6 +64,8 @@ type DashboardMapProps = {
   onDeviceLocation?: (lat: number, lng: number, accuracy?: number) => void;
   onDeviceLocationError?: (message: string) => void;
   onUserMovedMap?: () => void;
+  /** A saved zone was tapped while not drawing (layer id from savedLayers). */
+  onLayerTap?: (layerId: string) => void;
   onReady?: () => void;
   style?: ViewStyle;
   /** Distance from top of map WebView to Leaflet +/- control (px). */
@@ -94,6 +97,7 @@ export function DashboardMap({
   onDeviceLocation,
   onDeviceLocationError,
   onUserMovedMap,
+  onLayerTap,
   onReady,
   style,
   zoomControlTop = 96,
@@ -236,6 +240,10 @@ export function DashboardMap({
           onUserMovedMap?.();
           return;
         }
+        if (data.type === "layerTap") {
+          onLayerTap?.(data.id);
+          return;
+        }
         if (data.type === "debug") {
           if (__DEV__) {
             console.log("[DashboardMap]", data.label, data.payload);
@@ -252,6 +260,7 @@ export function DashboardMap({
       onUserMovedMap,
       onH3LoadError,
       onH3Toggle,
+      onLayerTap,
       onMapClick,
       injectDeviceLocationRequest,
       injectDeviceLocationWatchStart,

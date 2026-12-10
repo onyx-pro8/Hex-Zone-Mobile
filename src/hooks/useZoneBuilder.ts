@@ -19,12 +19,14 @@ import {
   getZones,
   type ZoneAreaBudget,
   listCommunalIds,
+  listJoinedCommunities,
   listPublicZones,
   listZonesForCommunalId,
   previewDynamicZone,
   updateZone,
   validateZoneReference,
   type CommunalIdRow,
+  type JoinedCommunity,
   type CommunalZoneSummary,
   type CreateZonePayload,
   type DynamicZonePreviewResult,
@@ -180,6 +182,10 @@ export function useZoneBuilder(
   const [publicCommunalIds, setPublicCommunalIds] = useState<CommunalIdRow[]>(
     [],
   );
+  /** Communities this account joined — one zone each toward the limit. */
+  const [joinedCommunities, setJoinedCommunities] = useState<JoinedCommunity[]>(
+    [],
+  );
   /** Communal IDs minted on this network — zones list sidebar only. */
   const networkCommunalIds = useMemo(() => {
     const mine = String(ownerZoneId ?? "").trim();
@@ -322,7 +328,7 @@ export function useZoneBuilder(
   const refresh = useCallback(async () => {
     setLoadingList(true);
     setListError(null);
-    const [zonesRes, capsRes, membersRes, communalRes, composeRes] = await Promise.all([
+    const [zonesRes, capsRes, membersRes, communalRes, composeRes, joinedRes] = await Promise.all([
       getZones(),
       getZoneCapabilities(),
       getMembers(),
@@ -330,7 +336,9 @@ export function useZoneBuilder(
       scope?.isSystemAdministrator
         ? listComposeZones()
         : Promise.resolve({ data: null, error: null }),
+      listJoinedCommunities(),
     ]);
+    setJoinedCommunities(!joinedRes.error && joinedRes.data ? joinedRes.data : []);
     if (zonesRes.error) {
       setListError(zonesRes.error);
       if (zonesRes.error) toast.error(zonesRes.error);
@@ -1927,6 +1935,7 @@ export function useZoneBuilder(
     communalMapLayers,
     networkCommunalIds,
     publicCommunalIds,
+    joinedCommunities,
     loadingList,
     listError,
     refresh,

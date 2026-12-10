@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Modal,
   Platform,
@@ -52,11 +53,21 @@ import {
   useZoneBuilder,
   zoneHasCommunalId,
 } from "@/hooks/useZoneBuilder";
-import { listZonesForCommunalId, type CommunalIdRow } from "@/api/zones";
+import {
+  leaveCommunalId,
+  listZonesForCommunalId,
+  type CommunalIdRow,
+  type JoinedCommunity,
+} from "@/api/zones";
 import { hasSystemAccess, normalizeAccountType } from "@/lib/accountLimits";
 import {
+  COMMUNITY_LAYER_PREFIX,
+  COMMUNITY_PART_PREFIX,
+  communityAsOneLayer,
+  communityPartLayers,
   isClosedPolygon,
   layerFocusPoint,
+  neighbourhoodCount,
   savedZoneRecordId,
   shapeFocusPoint,
   summarizeZone,
@@ -184,12 +195,32 @@ export default function DashboardScreen() {
     layers: MapZoneLayer[];
   } | null>(null);
   const [communalZonesLoading, setCommunalZonesLoading] = useState(false);
+  /** Joined community shown neighbourhood by neighbourhood (others are 1 zone). */
+  const [openCommunity, setOpenCommunity] = useState<string | null>(null);
+  const [leavingCommunity, setLeavingCommunity] = useState<string | null>(null);
 
   const handlePublicZonesMenuOpenChange = useCallback((open: boolean) => {
     setDetailScrollEnabled(!open);
   }, []);
 
-  /** Own zones (list) + communal-shared zones (map only, not in list). */
+  /** Joined communities: one zone each, or every neighbourhood once opened. */
+  const communityLayers = useMemo(() => {
+    const out: MapZoneLayer[] = [];
+    for (const community of builder.joinedCommunities) {
+      const id = community.communal_id;
+      if (openCommunity === id) {
+        for (const part of communityPartLayers(id, community.zones)) {
+          out.push({ ...part, groupId: `${COMMUNITY_LAYER_PREFIX}${id}` });
+        }
+        continue;
+      }
+      const whole = communityAsOneLayer(id, community.zones);
+      if (whole) out.push(whole);
+    }
+    return out;
+  }, [builder.joinedCommunities, openCommunity]);
+
+  /** Own zones (list) + communal-shared zones (map only, not in list) + communities. */
   const mapLayers = useMemo(() => {
     const editId = builder.editingZoneId;
     const base = !editId
@@ -197,13 +228,83 @@ export default function DashboardScreen() {
       : builder.layers.filter(
           (layer) => savedZoneRecordId(layer.raw) !== editId,
         );
-    if (builder.communalMapLayers.length === 0) return base;
+    if (builder.communalMapLayers.length === 0 && communityLayers.length === 0) {
+      return base;
+    }
     const byId = new Map(base.map((layer) => [layer.id, layer]));
     for (const layer of builder.communalMapLayers) {
       byId.set(layer.id, layer);
     }
+    for (const layer of communityLayers) {
+      byId.set(layer.id, layer);
+    }
     return Array.from(byId.values());
-  }, [builder.editingZoneId, builder.layers, builder.communalMapLayers]);
+  }, [builder.editingZoneId, builder.layers, builder.communalMapLayers, communityLayers]);
+
+  const openedCommunity = useMemo(
+    () =>
+      builder.joinedCommunities.find((row) => row.communal_id === openCommunity) ??
+      null,
+    [builder.joinedCommunities, openCommunity],
+  );
+
+  /** Open a joined community into its neighbourhoods and fit the map to them. */
+  const showCommunity = useCallback((communalId: string) => {
+    setListOpen(false);
+    setDetailOpen(false);
+    setOpenCommunity(communalId);
+    setFocusShape(null);
+    setFocusLayerId(`${COMMUNITY_LAYER_PREFIX}${communalId}`);
+    setFocusLayerToken((token) => token + 1);
+  }, []);
+
+  const refreshList = builder.refresh;
+  const handleLeaveCommunity = useCallback(
+    (community: JoinedCommunity) => {
+      const id = community.communal_id;
+      const freed = community.counts_toward_limit ? " and 1 zone slot is freed" : "";
+      Alert.alert(
+        `Leave ${id}?`,
+        `Its neighbourhoods leave your Zones map${freed}.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Leave",
+            style: "destructive",
+            onPress: () => {
+              void (async () => {
+                setLeavingCommunity(id);
+                const res = await leaveCommunalId(id);
+                setLeavingCommunity(null);
+                if (res.error) {
+                  toast.error(res.error);
+                  return;
+                }
+                setOpenCommunity((current) => (current === id ? null : current));
+                toast.success(`You left ${id}.`);
+                await refreshList();
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [refreshList],
+  );
+
+  const handleLayerTap = useCallback(
+    (layerId: string) => {
+      if (layerId.startsWith(COMMUNITY_LAYER_PREFIX)) {
+        showCommunity(layerId.slice(COMMUNITY_LAYER_PREFIX.length));
+        return;
+      }
+      if (layerId.startsWith(COMMUNITY_PART_PREFIX)) {
+        const part = communityLayers.find((layer) => layer.id === layerId);
+        if (part) toast.info(part.name);
+      }
+    },
+    [communityLayers, showCommunity],
+  );
 
   const focusZoneOnMap = useCallback((zoneId: string) => {
     setDetailOpen(false);
@@ -522,8 +623,58 @@ export default function DashboardScreen() {
         onDeviceLocation={builder.applyDeviceLocation}
         onDeviceLocationError={builder.handleDeviceLocationError}
         onUserMovedMap={builder.markMapUserAdjusted}
+        onLayerTap={handleLayerTap}
         style={{ flex: 1 }}
       />
+
+      {openedCommunity && !drawingActive ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: "absolute",
+            top: chromeRowTop,
+            left: CHROME_SIDE_WIDTH + 12,
+            right: CHROME_SIDE_WIDTH + 12,
+            alignItems: "center",
+            zIndex: 25,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              borderRadius: 12,
+              backgroundColor: "rgba(255,255,255,0.96)",
+              borderWidth: 1.5,
+              borderColor: "rgba(139,92,246,0.45)",
+              maxWidth: "100%",
+            }}
+          >
+            <Text
+              style={{ color: colors.textMuted, fontSize: 11, flexShrink: 1 }}
+              numberOfLines={1}
+            >
+              <Text style={{ color: colors.text, fontWeight: "800" }}>
+                {openedCommunity.communal_id}
+              </Text>
+              {` · ${neighbourhoodCount(openedCommunity.zone_count)}`}
+            </Text>
+            <Pressable
+              onPress={() => setOpenCommunity(null)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${openedCommunity.communal_id} as 1 zone`}
+            >
+              <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
+                Show as 1 zone
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       {/* Top row: Header + Save */}
       <SafeAreaView
@@ -536,6 +687,12 @@ export default function DashboardScreen() {
             subtitle={sectionTitle}
             layers={builder.layers}
             networkCommunalIds={builder.networkCommunalIds}
+            communities={builder.joinedCommunities}
+            openCommunityId={openCommunity}
+            onSelectCommunity={showCommunity}
+            onLeaveCommunity={handleLeaveCommunity}
+            leavingCommunityId={leavingCommunity}
+            zoneLimit={builder.capabilities}
             loadingList={builder.loadingList}
             listError={builder.listError}
             currentUserId={
@@ -1333,6 +1490,17 @@ export default function DashboardScreen() {
                       "You've reached the zone create limit."}
                   </Text>
                 </View>
+              ) : null}
+
+              {!builder.isEditing &&
+              (builder.capabilities?.joined_community_count ?? 0) > 0 &&
+              builder.capabilities?.can_create_zone !== false ? (
+                <Text style={{ color: colors.textDim, fontSize: 11, lineHeight: 16 }}>
+                  Each community you joined counts as 1 zone ·{" "}
+                  {builder.capabilities?.joined_community_count} joined ·{" "}
+                  {builder.capabilities?.remaining_total ?? "—"} slot
+                  {(builder.capabilities?.remaining_total ?? 0) === 1 ? "" : "s"} left
+                </Text>
               ) : null}
 
               {!builder.isEditing &&

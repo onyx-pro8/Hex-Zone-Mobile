@@ -85,7 +85,40 @@ export type ZoneCapabilities = {
   reserved_for_standard_users?: number;
   can_create_primary?: boolean;
   can_create_secondary?: boolean;
+  /** Zones the user created that count toward the limit. */
+  own_zone_count?: number;
+  /** Joined communities, 1 zone each, in the same limit. */
+  joined_community_count?: number;
 };
+
+/** A community this account joined, with its zones (view-only). */
+export type JoinedCommunity = {
+  communal_id: string;
+  /** True when it uses one slot of the zone limit. */
+  counts_toward_limit: boolean;
+  /** A Solo Individual's first community: their primary, no slot used. */
+  is_primary_slot?: boolean;
+  network_id?: string | null;
+  creator_name?: string | null;
+  zone_count: number;
+  zones: SavedZone[];
+};
+
+/** Leave a joined community, which frees the zone slot it used. */
+export async function leaveCommunalId(referenceId: string) {
+  const id = referenceId.trim().toUpperCase();
+  return request<{ communal_id: string; left: boolean }>({
+    method: "POST",
+    url: `/zones/communal-ids/${encodeURIComponent(id)}/leave`,
+  });
+}
+
+export async function listJoinedCommunities() {
+  return request<JoinedCommunity[]>({
+    method: "GET",
+    url: "/zones/joined-communities",
+  });
+}
 
 export type ZoneAreaBudget = {
   each_zone_m2: number | null;

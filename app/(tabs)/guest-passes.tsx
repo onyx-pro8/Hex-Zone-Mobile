@@ -147,7 +147,13 @@ function PassRow({
   const [busy, setBusy] = useState(false);
   const expired = isPassExpired(pass);
   const used = Boolean(pass.used_by_guest_id);
-  const canShowQr = isAdmin && !expired && pass.status !== "REVOKED";
+  // A pass admits one guest, so a used, revoked or rejected pass has no QR to share.
+  const canShowQr =
+    isAdmin &&
+    !expired &&
+    !used &&
+    pass.status !== "REVOKED" &&
+    pass.status !== "REJECTED";
   const canRevoke = isAdmin && pass.status === "ACCEPTED" && !expired;
   const canDelete = expired;
   const tone = expired
