@@ -29,7 +29,7 @@ import { useEnsureFilteredInboxRows } from "@/hooks/useEnsureFilteredInboxRows";
 import { useZoneNameLookup } from "@/hooks/useZoneNameLookup";
 import { useNotifications } from "@/context/NotificationContext";
 import { useAuth } from "@/context/AuthContext";
-import { type Message } from "@/api/messages";
+import { GUEST_LOGICAL_SENDER_ID, type Message } from "@/api/messages";
 import { getMembers } from "@/api/members";
 import { resolveSenderOnline, useMemberPresence } from "@/hooks/useMemberPresence";
 import { isRunningExpoGo } from "@/lib/pushSupport";
@@ -61,6 +61,8 @@ function privateCounterpartId(
   selfOwnerId: number | null,
 ): number | null {
   if (item.type !== "PRIVATE" || selfOwnerId == null) return null;
+  // Sender 0 is a system sender such as MDTMS order messages: nobody to reply to.
+  if (item.sender_id === GUEST_LOGICAL_SENDER_ID) return null;
   if (item.sender_id != null && item.sender_id !== selfOwnerId) return item.sender_id;
   if (item.receiver_id != null && item.receiver_id !== selfOwnerId) {
     return item.receiver_id;
