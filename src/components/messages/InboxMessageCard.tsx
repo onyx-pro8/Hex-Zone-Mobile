@@ -427,7 +427,20 @@ export function InboxMessageCard({
             {dayLabel}
           </Text>
         ) : null}
-        <View style={{ width: "100%", paddingHorizontal: 4 }}>
+        <Pressable
+          // A notice with a link, such as a product shared from MDTMS, opens it when tapped.
+          disabled={!item.link}
+          accessible={Boolean(item.link)}
+          accessibilityRole={item.link ? "link" : undefined}
+          onPress={() => {
+            if (item.link) void Linking.openURL(item.link.url);
+          }}
+          style={({ pressed }) => ({
+            width: "100%",
+            paddingHorizontal: 4,
+            opacity: pressed && item.link ? 0.85 : 1,
+          })}
+        >
           <View
             collapsable={false}
             style={{
@@ -487,6 +500,25 @@ export function InboxMessageCard({
               {item.images?.length ? (
                 <MessageImageGallery uris={item.images} />
               ) : null}
+              {item.link ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(item.link!.url)}
+                  accessibilityRole="link"
+                  accessibilityLabel={item.link.label}
+                  style={({ pressed }) => ({
+                    alignSelf: "center",
+                    marginTop: 8,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: pressed ? "#0b5f29" : "#0f7a35",
+                  })}
+                >
+                  <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>
+                    {item.link.label}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
             <View
               style={{
@@ -523,7 +555,7 @@ export function InboxMessageCard({
               ) : null}
             </View>
           </View>
-        </View>
+        </Pressable>
         {footerExtra ? (
           <View style={{ marginTop: 6, alignSelf: "center" }}>{footerExtra}</View>
         ) : null}
