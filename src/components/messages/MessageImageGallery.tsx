@@ -226,18 +226,6 @@ export function MessageImageGallery({
             {uris.length} of 5 photos
             {multi ? " · swipe to review · tap to enlarge" : " · tap to enlarge"}
           </Text>
-        ) : multi ? (
-          <Text
-            style={{
-              color: colors.textMuted,
-              fontSize: 11,
-              fontWeight: "600",
-              marginTop: 6,
-              marginHorizontal: bleed ? 18 : 0,
-            }}
-          >
-            Tap to view full screen
-          </Text>
         ) : null}
       </View>
 
